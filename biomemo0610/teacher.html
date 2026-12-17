@@ -49,6 +49,12 @@ td{padding:6px 8px;border-bottom:1px solid #f0f0f0}
 .d0{background:#e6f4ea;color:var(--correct)}.d1{background:#fef7e0;color:#e37400}.d2{background:#fce8e6;color:var(--wrong)}
 .empty{text-align:center;padding:50px 20px;color:var(--muted)}
 .empty .big{font-size:1rem;font-weight:700;margin-bottom:6px}
+.card.king{border:2px solid #e0a800;background:linear-gradient(180deg,#fffbea,#ffffff 55%);box-shadow:0 4px 18px rgba(224,168,0,0.25)}
+.namewrap{display:inline-flex;flex-direction:column;align-items:center}
+.namewrap .crown{font-size:22px;line-height:1;margin-bottom:-4px}
+.stu-top .pill.king{background:linear-gradient(135deg,#f7c948,#e0a800);color:#4a3500}
+.stu-top .pill.score{background:#eef3ff;color:var(--accent2)}
+.score-line{font-size:0.72rem;color:var(--muted);margin-top:8px}
 </style>
 </head>
 <body>
@@ -71,6 +77,7 @@ td{padding:6px 8px;border-bottom:1px solid #f0f0f0}
       <button class="btn gray" onclick="exportCSV()">📥 导出 CSV</button>
       <span class="cnt" id="count"></span>
     </div>
+    <div style="font-size:0.72rem;color:var(--muted);margin:-6px 0 12px 2px;line-height:1.6">👑 王者：累计 Quiz ≥ 10 题且正确率 ≥ 80% 的同学中，综合分最高者 · 综合分 = 40% 时长分 + 30% 单词量分 + 30% 正确率分（时长、单词量按班内最高值折算为 100 分）</div>
     <div id="studentList"></div>
   </div>
 </div>
@@ -600,9 +607,9 @@ function loadAll(){
       pending--;
       if(pending===0){
         students=list;
-        students.sort(function(a,b){return (b.updated||"").localeCompare(a.updated||"");});
+        var king=rankStudents();
         document.getElementById("count").textContent="共 "+students.length+" 名学生（已开始背词 "+
-          students.filter(function(s){return s.updated;}).length+" 人）";
+          students.filter(function(s){return s.updated;}).length+" 人）"+(king?" · 王者："+king.name:"");
         if(netErr===2)el.innerHTML='<div class="card err">⚠️ 云端读取被拒绝（密钥可能已失效）。<br>请检查 CFG.token 是否仍然有效，或联系管理员更新老师端页面。</div>';
         else if(netErr===1&&!okAny)el.innerHTML='<div class="card err">⚠️ 网络连接失败，无法读取云端记录。<br>请检查网络后点"刷新数据"重试。</div>';
         else renderStudents();
@@ -655,19 +662,63 @@ function fmtDur(x){
 }
 function qrate(s){var t=s.totalQuiz||0;return t?Math.round(Math.min(s.totalQuizCorrect||0,t)/t*100):null;}
 function todayAcc(s){var t=s.quizToday||0;return t?Math.round(Math.min(s.quizTodayCorrect||0,t)/t*100):null;}
+/* ======= 王者排名 =======
+   综合分 = 40% 时长分 + 30% 单词量分 + 30% 正确率分
+   时长分 / 单词量分 按班内最高值归一化到 100；正确率分即累计 Quiz 正确率(%)
+   称王门槛：累计 Quiz ≥ 10 题 且 累计正确率 ≥ 80%，在达标者中取综合分最高者；
+   王者置顶，其余按综合分降序（同分比时长，再比词量）。 */
+var KING_MIN_QUIZ=10, KING_MIN_ACC=80;
+function rankStudents(){
+  var maxDur=0,maxWords=0;
+  students.forEach(function(s){
+    s._dur=durTotal(s);
+    s._words=s.totalLearned||0;
+    s._quiz=s.totalQuiz||0;
+    s._acc=qrate(s);
+    if(s._dur>maxDur)maxDur=s._dur;
+    if(s._words>maxWords)maxWords=s._words;
+  });
+  students.forEach(function(s){
+    s._ds=maxDur?100*s._dur/maxDur:0;
+    s._ws=maxWords?100*s._words/maxWords:0;
+    s._as=(s._acc==null?0:s._acc);
+    s._score=Math.round((0.4*s._ds+0.3*s._ws+0.3*s._as)*10)/10;
+    s._eligible=!!(s.updated && s._quiz>=KING_MIN_QUIZ && s._acc!=null && s._acc>=KING_MIN_ACC);
+  });
+  var king=null;
+  students.forEach(function(s){
+    if(!s._eligible)return;
+    if(!king||s._score>king._score||(s._score===king._score&&(s._dur>king._dur||(s._dur===king._dur&&s._words>king._words))))king=s;
+  });
+  students.forEach(function(s){s._isKing=!!(king&&s===king);});
+  students.sort(function(a,b){
+    if(a._isKing!==b._isKing)return a._isKing?-1:1;
+    if(b._score!==a._score)return b._score-a._score;
+    if(b._dur!==a._dur)return b._dur-a._dur;
+    if(b._words!==a._words)return b._words-a._words;
+    return (b.updated||"").localeCompare(a.updated||"");
+  });
+  return king;
+}
 function renderStudents(){
   var el=document.getElementById("studentList");
+  rankStudents();
   var h="";
   students.forEach(function(s){
     var started=!!s.updated;
+    var isKing=!!s._isKing;
     var goal=Math.max(1,Math.min(30,parseInt(s.goal)||10));
     var lt=(s.learnedToday||0), qc=todayAcc(s), qr=qrate(s);
     var wrong=s.wrong||[];
     var wrongN=0;wrong.forEach(function(w){wrongN+=w.n||1;});
-    h+='<div class="card">';
-    h+='<div class="stu-top"><h3>👤 '+esc(s.name||"(未署名)")+'</h3><span class="t">'+
+    h+='<div class="card'+(isKing?' king':'')+'">';
+    h+='<div class="stu-top">'+(isKing
+      ?'<div class="namewrap"><div class="crown">👑</div><h3>👤 '+esc(s.name||"(未署名)")+'</h3></div>'
+      :'<h3>👤 '+esc(s.name||"(未署名)")+'</h3>')+'<span class="t">'+
       (started?('更新：'+esc((s.updated||"").replace("T"," ").slice(0,16))):(esc(s.note||"还没有开始背词"))) +
       '</span>';
+    if(isKing)h+='<span class="pill king">👑 王者</span>';
+    h+='<span class="pill score" title="综合分 = 40% 时长分 + 30% 单词量分 + 30% 正确率分">综合分 '+Number(s._score||0).toFixed(1)+'</span>';
     h+='<span class="pill '+(started?(lt>=goal?'good':lt>0?'mid':'bad'):'none')+'">'+(started?('今日 '+lt+'/'+goal+' 词'):'未开始')+'</span>';
     h+='<span class="pill '+(wrongN?'bad':'good')+'">错词 '+wrongN+'</span></div>';
     if(started){
@@ -682,6 +733,7 @@ function renderStudents(){
     }
     h+='<button class="expand-btn" onclick="toggle(this)">▸ 展开明细（错词 · 每日进度 · 每次背诵）</button>';
     h+='<div class="detail" style="display:none;margin-top:12px">';
+    h+='<div class="score-line">综合分 '+Number(s._score||0).toFixed(1)+' = 时长分 '+Math.round(s._ds||0)+' × 40% + 词量分 '+Math.round(s._ws||0)+' × 30% + 正确率分 '+(s._as||0)+' × 30%'+(s._eligible?'':'　·　未达称王门槛（需累计 Quiz ≥ '+KING_MIN_QUIZ+' 题且正确率 ≥ '+KING_MIN_ACC+'%）')+'</div>';
     if(wrong.length){
       h+='<div style="font-weight:700;color:var(--accent2);font-size:0.85rem;margin:6px 0 8px">❌ 错词本（'+wrong.length+' 个词）</div>';
       wrong.forEach(function(w){
@@ -726,9 +778,10 @@ function toggle(btn){
   btn.textContent=open?"▸ 展开明细（错词 · 每日进度 · 每次背诵）":"▾ 收起";
 }
 function exportCSV(){
-  var rows=[["学生","更新","今日已背","目标","累计已背","今日时长","累计时长","今日Quiz","今日正确","累计Quiz","累计正确"]];
+  rankStudents();
+  var rows=[["学生","更新","今日已背","目标","累计已背","今日时长","累计时长","今日Quiz","今日正确","累计Quiz","累计正确","综合分"]];
   students.forEach(function(s){
-    rows.push([s.name,s.updated,s.learnedToday||0,s.goal||10,s.totalLearned||0,fmtDur(durToday(s)),fmtDur(durTotal(s)),s.quizToday||0,s.quizTodayCorrect||0,s.totalQuiz||0,s.totalQuizCorrect||0]);
+    rows.push([s.name,s.updated,s.learnedToday||0,s.goal||10,s.totalLearned||0,fmtDur(durToday(s)),fmtDur(durTotal(s)),s.quizToday||0,s.quizTodayCorrect||0,s.totalQuiz||0,s.totalQuizCorrect||0,Number(s._score||0).toFixed(1)]);
   });
   var csv=rows.map(function(r){return r.map(function(c){return '"'+String(c==null?"":c).replace(/"/g,'""')+'"';}).join(",");}).join("\r\n");
   var blob=new Blob(["﻿"+csv],{type:"text/csv;charset=utf-8"});
